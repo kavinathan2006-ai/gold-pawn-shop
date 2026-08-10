@@ -1,0 +1,93 @@
+@import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/inter/800.css";
+
+/*
+ * Design tokens for the premium gold/navy theme, exposed as Tailwind
+ * utilities (e.g. bg-gold, text-navy, shadow-soft) via Tailwind v4's
+ * CSS-first @theme directive. Values taken directly from the design brief.
+ */
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-gold: #d4af37;
+  --color-gold-light: #e8cb6b;
+  --color-gold-dark: #b8942c;
+
+  --color-navy: #0f172a;
+  --color-navy-light: #1e293b;
+
+  --color-app-bg: #f8fafc;
+
+  --color-emerald: #10b981;
+  --color-royal: #2563eb;
+
+  --color-danger: #ef4444;
+  --color-warning: #f59e0b;
+  --color-success: #22c55e;
+
+  --shadow-soft: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-soft-lg: 0 8px 24px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-gold-glow: 0 4px 14px rgba(212, 175, 55, 0.35);
+
+  --radius-card: 16px;
+  --radius-btn: 12px;
+
+  --animate-ripple: ripple 0.6s ease-out;
+}
+
+@keyframes ripple {
+  from {
+    transform: scale(0);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--color-app-bg);
+  color: var(--color-navy);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+/* Receipt printing: when printing, hide everything except the currently
+   open receipt (marked with .receipt-printable), and hide anything
+   marked .no-print (e.g. the modal's Print/Download/Close buttons) even
+   within the receipt itself. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .receipt-printable,
+  .receipt-printable * {
+    visibility: visible;
+  }
+
+  .receipt-printable {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
