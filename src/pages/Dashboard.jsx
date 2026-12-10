@@ -1,17 +1,18 @@
 import DashboardCards from "../components/DashboardCards";
 import { useContext, useMemo } from "react";
 import { PawnContext } from "../context/PawnContextObject";
-import { getMonthlyReport } from "../utils/reportUtils";
+import { getDailyReport, getMonthlyReport } from "../utils/reportUtils";
 
 function Dashboard() {
   const { customers } = useContext(PawnContext);
 
   const stats = useMemo(() => {
-    const goldLoans = customers.filter(
+    const activeCustomers = customers.filter((c) => c.status === "Active");
+    const goldLoans = activeCustomers.filter(
       (c) => c.loanType === "Gold"
     ).length;
 
-    const silverLoans = customers.filter(
+    const silverLoans = activeCustomers.filter(
       (c) => c.loanType === "Silver"
     ).length;
 
@@ -19,9 +20,7 @@ function Dashboard() {
       (c) => c.status === "Closed"
     ).length;
 
-    const activeLoans = customers.filter(
-      (c) => c.status !== "Closed"
-    ).length;
+    const activeLoans = activeCustomers.length;
 
     const totalLoanAmount = customers.reduce(
       (sum, c) => sum + Number(c.loanAmount || 0),
@@ -30,12 +29,12 @@ function Dashboard() {
 
     const totalInterestCollected = customers.reduce((sum, c) => {
       const interestFromLedger = (c.ledger || [])
-        .filter((entry) => entry.type?.startsWith("Payment"))
+        .filter((entry) => String(entry.type || "").toUpperCase().startsWith("PAYMENT"))
         .reduce((s, entry) => s + Number(entry.interestPaid || 0), 0);
       return sum + interestFromLedger;
     }, 0);
 
-    const pendingAmount = customers.reduce(
+    const pendingAmount = activeCustomers.reduce(
       (sum, c) =>
         sum + Number(c.principalBalance || 0) + Number(c.pendingInterest || 0),
       0
@@ -43,23 +42,17 @@ function Dashboard() {
 
     // Reuses the same monthly aggregation the Reports page uses, instead
     // of duplicating the ledger-walking logic here.
-    const monthlyIncome = getMonthlyReport(customers, new Date())
-      .interestCollected;
+    const now = new Date();
+    const monthlyCollection = getMonthlyReport(customers, now).totalCollection;
+    const todayCollection = getDailyReport(customers, now).totalCollection;
 
-    // Payment ledger entries use the ISO YYYY-MM-DD format. Compare with
-    // the same format so today's payments are included in the collection.
-    const today = new Date().toISOString().split("T")[0];
-
-    const todayCollection = customers.reduce((total, customer) => {
-      const paymentsToday = (customer.ledger || [])
-        .filter(
-          (entry) =>
-            entry.type?.startsWith("Payment") && entry.date === today
-        )
-        .reduce((sum, entry) => sum + Number(entry.payment || 0), 0);
-
-      return total + paymentsToday;
-    }, 0);
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const overdueLoans = customers.filter(
+      (c) => c.status === "Active" && c.maturityDate && c.maturityDate < todayKey
+    );
+    const collateralValue = activeCustomers.reduce(
+      (sum, c) => sum + Number(c.collateralValue || Number(c.weight || 0) * Number(c.goldRate || 0)), 0
+    );
 
     return {
       goldLoans,
@@ -69,8 +62,11 @@ function Dashboard() {
       totalLoanAmount,
       totalInterestCollected,
       pendingAmount,
-      monthlyIncome,
+      monthlyCollection,
       todayCollection,
+      overdueLoans: overdueLoans.length,
+      overdueExposure: overdueLoans.reduce((sum, c) => sum + Number(c.principalBalance || 0) + Number(c.pendingInterest || 0), 0),
+      collateralValue,
     };
   }, [customers]);
 
@@ -87,8 +83,11 @@ function Dashboard() {
         pendingAmount={stats.pendingAmount}
         releasedGold={stats.releasedGold}
         activeLoans={stats.activeLoans}
-        monthlyIncome={stats.monthlyIncome}
+        monthlyCollection={stats.monthlyCollection}
         todayCollection={stats.todayCollection}
+        overdueLoans={stats.overdueLoans}
+        overdueExposure={stats.overdueExposure}
+        collateralValue={stats.collateralValue}
       />
     </div>
   );

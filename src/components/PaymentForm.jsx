@@ -3,6 +3,7 @@ import { useState } from "react";
 function PaymentForm({ customer, onPayment, onClose }) {
   const [amount, setAmount] = useState("");
   const [paymentType, setPaymentType] = useState("Both");
+  const [saving, setSaving] = useState(false);
 
   const pendingInterest = Number(customer.pendingInterest || 0);
   const principalBalance = Number(customer.principalBalance || 0);
@@ -15,7 +16,7 @@ function PaymentForm({ customer, onPayment, onClose }) {
       ? principalBalance
       : principalBalance + pendingInterest;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     const payment = Number(amount);
@@ -46,10 +47,16 @@ function PaymentForm({ customer, onPayment, onClose }) {
       return;
     }
 
-    onPayment(customer.id, payment, paymentType);
-
-    setAmount("");
-    onClose();
+    setSaving(true);
+    try {
+      await onPayment(customer.id, payment, paymentType);
+      setAmount("");
+      onClose();
+    } catch {
+      // The page shows the server error and leaves this form open for retry.
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -170,6 +177,7 @@ function PaymentForm({ customer, onPayment, onClose }) {
         >
           <button
             type="submit"
+            disabled={saving}
             style={{
               background: "green",
               color: "white",
@@ -179,7 +187,7 @@ function PaymentForm({ customer, onPayment, onClose }) {
               cursor: "pointer",
             }}
           >
-            Save Payment
+            {saving ? "Saving..." : "Save Payment"}
           </button>
 
           <button

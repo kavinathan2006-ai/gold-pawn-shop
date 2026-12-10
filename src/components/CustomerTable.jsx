@@ -7,32 +7,25 @@ import Card from "./ui/Card";
 import Table from "./ui/Table";
 import Button from "./ui/Button";
 import StatusBadge from "./ui/StatusBadge";
-import { createWhatsAppReminder, getWhatsAppNumber } from "../utils/whatsappReminder";
 
 function CustomerTable({
   customers = [],
-  deleteCustomer,
+  voidLoan,
+  adjustLoan,
   editCustomer,
   paymentCustomer,
 }) {
   const navigate = useNavigate();
-  const { shopProfile } = useContext(PawnContext);
+  const { shopProfile, sendManualReminder } = useContext(PawnContext);
   const [showLoanReceipt, setShowLoanReceipt] = useState(null);
 
-  const sendWhatsAppReminder = (customer) => {
-    const phoneNumber = getWhatsAppNumber(customer);
-
-    if (!phoneNumber) {
-      window.alert("Add a WhatsApp number or mobile number before sending a reminder.");
-      return;
+  const sendWhatsAppReminder = async (customer) => {
+    try {
+      const result = await sendManualReminder(customer.id);
+      window.alert(result.message || "WhatsApp reminder sent.");
+    } catch (error) {
+      window.alert(error.message || "Could not send the WhatsApp reminder.");
     }
-
-    const message = createWhatsAppReminder(customer, shopProfile);
-    window.open(
-      `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`,
-      "_blank",
-      "noopener,noreferrer"
-    );
   };
 
   return (
@@ -57,7 +50,8 @@ function CustomerTable({
             <Table.TH>Status</Table.TH>
             <Table.TH>Payment</Table.TH>
             <Table.TH>Receipt</Table.TH>
-            <Table.TH>Delete</Table.TH>
+            <Table.TH>Void</Table.TH>
+            <Table.TH>Adjust</Table.TH>
             <Table.TH>WhatsApp</Table.TH>
             <Table.TH>Edit</Table.TH>
           </Table.Head>
@@ -109,13 +103,11 @@ function CustomerTable({
                 </Table.TD>
 
                 <Table.TD>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => deleteCustomer(customer.id)}
-                  >
-                    Delete
-                  </Button>
+                  {customer.status === "Active" ? <Button size="sm" variant="danger" onClick={() => voidLoan(customer)}>Void</Button> : "-"}
+                </Table.TD>
+
+                <Table.TD>
+                  {customer.status === "Active" ? <Button size="sm" variant="outline" onClick={() => adjustLoan(customer)}>Adjust</Button> : "-"}
                 </Table.TD>
 
                 <Table.TD>

@@ -76,7 +76,7 @@ function GoldForm({
     setDescription(editData?.description || "");
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (
       !customerName ||
       !mobile ||
@@ -151,8 +151,13 @@ function GoldForm({
       updateCustomer(customer);
       alert("Customer Updated Successfully!");
     } else {
-      addCustomer(customer);
-      setShowLoanReceipt(customer);
+      try {
+        await addCustomer(customer);
+        setShowLoanReceipt(customer);
+      } catch (err) {
+        alert(err.message || "Could not save the loan.");
+        return;
+      }
     }
 
     // Reset Form

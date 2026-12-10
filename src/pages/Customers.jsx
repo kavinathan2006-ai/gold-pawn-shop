@@ -1,6 +1,5 @@
-import { useContext, useState, useEffect } from "react";
+import { useContext, useState } from "react";
 import { PawnContext } from "../context/PawnContextObject";
-import { updateMonthlyInterest } from "../utils/interestCalculator";
 
 import CustomerTable from "../components/CustomerTable";
 import Search from "../components/Search";
@@ -11,7 +10,7 @@ import ReceiptModal from "../components/ReceiptModal";
 import PaymentReceiptContent from "../components/PaymentReceiptContent";
 
 function Customers() {
-  const { customers, setCustomers, shopProfile } = useContext(PawnContext);
+  const { customers, shopProfile, makePayment: savePayment, voidLoan: saveVoidLoan, adjustLoan: saveAdjustment, accrueInterest } = useContext(PawnContext);
 
   const [search, setSearch] = useState("");
   const [metalTypeFilter, setMetalTypeFilter] = useState("All");
@@ -20,29 +19,6 @@ function Customers() {
   const [editCustomerId, setEditCustomerId] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [showPaymentReceipt, setShowPaymentReceipt] = useState(null);
-
-  // -----------------------------
-  // Auto Interest Update
-  // -----------------------------
-  useEffect(() => {
-    if (!customers || customers.length === 0) return;
-
-    const updatedCustomers = customers.map((customer) =>
-      updateMonthlyInterest({
-        ...customer,
-        ledger: customer.ledger ? [...customer.ledger] : [],
-      })
-    );
-
-    const changed =
-      JSON.stringify(updatedCustomers) !== JSON.stringify(customers);
-
-    if (changed) {
-      setCustomers(updatedCustomers);
-    }
-
-    // eslint-disable-next-line
-  }, []);
 
   // -----------------------------
   // Search + Filters
@@ -72,21 +48,31 @@ function Customers() {
   // -----------------------------
 // Delete
 // -----------------------------
-const deleteCustomer = (id) => {
-  const customer = customers.find((c) => c.id === id);
+  const voidLoan = async (customer) => {
+    const reason = window.prompt(`Void loan for ${customer.customerName}? This preserves the loan and adds an audit entry. Enter reason:`);
+    if (reason === null) return;
+    try {
+      await saveVoidLoan(customer.id, reason);
+      alert("Loan voided and audit entry recorded.");
+    } catch (error) {
+      alert(error.message || "Could not void the loan.");
+    }
+  };
 
-  const confirmDelete = window.confirm(
-    `Are you sure you want to delete "${customer.customerName}"?\n\nThis action cannot be undone.`
-  );
-
-  if (!confirmDelete) return;
-
-  setCustomers(
-    customers.filter((c) => c.id !== id)
-  );
-
-  alert("Customer deleted successfully.");
-};
+  const adjustLoan = async (customer) => {
+    const reason = window.prompt(`Adjustment for ${customer.customerName}. Explain the correction:`);
+    if (reason === null) return;
+    const principalInput = window.prompt("Principal adjustment (use - to reduce, + to increase):", "0");
+    if (principalInput === null) return;
+    const interestInput = window.prompt("Interest adjustment (use - to reduce, + to increase):", "0");
+    if (interestInput === null) return;
+    try {
+      await saveAdjustment(customer.id, { reason, principalDelta: Number(principalInput), interestDelta: Number(interestInput) });
+      alert("Adjustment recorded in the audit ledger.");
+    } catch (error) {
+      alert(error.message || "Could not record the adjustment.");
+    }
+  };
 
   // -----------------------------
   // Edit
@@ -96,139 +82,50 @@ const deleteCustomer = (id) => {
 };
 
   const updateCustomer = (updatedCustomer) => {
-  const updated = customers.map((customer) =>
-    customer.id === updatedCustomer.id
-      ? updatedCustomer
-      : customer
-  );
-
-  setCustomers(updated);
+  void updatedCustomer;
   setEditCustomerId(null);
-
-  alert("Customer Updated Successfully");
+  alert("Direct loan editing is disabled in the secure ledger. Record corrections through an audited adjustment workflow.");
 };
 
   // -----------------------------
   // Payment Popup
   // -----------------------------
-  const paymentCustomer = (customer) => {
-    setSelectedCustomer(customer);
+  const paymentCustomer = async (customer) => {
+    try {
+      const refreshedCustomers = await accrueInterest();
+      setSelectedCustomer(refreshedCustomers.find((entry) => entry.id === customer.id) || customer);
+    } catch (error) {
+      alert(error.message || "Could not refresh the pending interest.");
+    }
   };
 
   // -----------------------------
   // Payment Logic
   // -----------------------------
-  const makePayment = (customerId, amount, paymentType = "Both") => {
-    const payment = Number(amount);
-
-    // Populated inside the map below for the matching customer, then used
-    // after setCustomers to open the payment receipt.
-    let receiptData = null;
-
-    const updated = customers.map((customer) => {
-      if (customer.id !== customerId) return customer;
-
-      let pendingInterest = Number(customer.pendingInterest || 0);
-      let principalBalance = Number(customer.principalBalance || 0);
-      let totalPaid = Number(customer.totalPaid || 0);
-
-      let interestPaid = 0;
-      let principalPaid = 0;
-
-      if (paymentType === "Interest") {
-        // Interest Only — never touches principal.
-        // Capped at pendingInterest as a safety net (PaymentForm already validates this).
-        interestPaid = Math.min(payment, pendingInterest);
-        pendingInterest -= interestPaid;
-      } else if (paymentType === "Principal") {
-        // Principal Only — never touches pending interest.
-        principalPaid = Math.min(payment, principalBalance);
-        principalBalance -= principalPaid;
-      } else {
-        // Both — existing behavior: pay off interest first, remainder to principal.
-        let remaining = payment;
-
-        if (pendingInterest > 0) {
-          if (remaining >= pendingInterest) {
-            interestPaid = pendingInterest;
-            remaining -= pendingInterest;
-            pendingInterest = 0;
-          } else {
-            interestPaid = remaining;
-            pendingInterest -= remaining;
-            remaining = 0;
-          }
-        }
-
-        if (remaining > 0) {
-          principalPaid = remaining;
-          principalBalance -= remaining;
-
-          if (principalBalance < 0) {
-            principalBalance = 0;
-          }
-        }
-      }
-
-      // totalPaid reflects what was actually applied, not the raw entered amount
-      // (relevant if a capped Interest/Principal-only payment is ever entered above the due amount).
-      const appliedAmount = interestPaid + principalPaid;
-      totalPaid += appliedAmount;
-
-      const typeLabel =
-        paymentType === "Both" ? "Interest + Principal" : `${paymentType} Only`;
-
-      const entryDate = new Date().toISOString().split("T")[0];
-
-      const ledger = [
-        ...(customer.ledger || []),
-        {
-          // ISO format (YYYY-MM-DD), matching Loan/Interest ledger entries —
-          // needed so reports can reliably group entries by date regardless
-          // of the browser's locale settings.
-          date: entryDate,
-          type: `Payment (${typeLabel})`,
-          payment: appliedAmount,
-          interestPaid,
-          principalPaid,
-          balance: principalBalance,
-          // Recorded at the time of payment so a reprinted receipt shows
-          // the balance as it stood right after THIS payment, not today's
-          // balance (which keeps changing as later interest/payments happen).
-          pendingInterestAfter: pendingInterest,
-        },
-      ];
-
-      receiptData = {
+  const makePayment = async (customerId, amount, paymentType = "Both") => {
+    if (!customers.some((customer) => customer.id === customerId)) return;
+    try {
+      const savedPayment = await savePayment(customerId, amount, paymentType);
+      const customer = customers.find((entry) => entry.id === customerId);
+      const typeLabel = paymentType === "Both" ? "Interest + Principal" : `${paymentType} Only`;
+      setSelectedCustomer(null);
+      setShowPaymentReceipt({
         customer,
         payment: {
-          receiptNo: `PAY-${customer.id.slice(0, 8).toUpperCase()}-${ledger.length}`,
-          date: entryDate,
+          receiptNo: `PAY-${customer.id.slice(0, 8).toUpperCase()}`,
+          date: savedPayment.date,
           paymentType: typeLabel,
-          amount: appliedAmount,
-          interestPaid,
-          principalPaid,
-          principalBalanceAfter: principalBalance,
-          pendingInterestAfter: pendingInterest,
+          amount: savedPayment.payment,
+          interestPaid: savedPayment.interestPaid,
+          principalPaid: savedPayment.principalPaid,
+          principalBalanceAfter: savedPayment.principalBalanceAfter,
+          pendingInterestAfter: savedPayment.pendingInterestAfter,
         },
-      };
-
-      return {
-        ...customer,
-        principalBalance,
-        pendingInterest,
-        totalPaid,
-        ledger,
-        status:
-          principalBalance === 0 && pendingInterest === 0
-            ? "Closed"
-            : "Active",
-      };
-    });
-
-    setCustomers(updated);
-    setSelectedCustomer(null);
-    setShowPaymentReceipt(receiptData);
+      });
+    } catch (err) {
+      alert(err.message || "Could not save payment.");
+      throw err;
+    }
   };
 
   return (
@@ -261,7 +158,8 @@ const deleteCustomer = (id) => {
 
       <CustomerTable
         customers={filteredCustomers}
-        deleteCustomer={deleteCustomer}
+        voidLoan={voidLoan}
+        adjustLoan={adjustLoan}
         editCustomer={editCustomer}
         paymentCustomer={paymentCustomer}
       />

@@ -27,6 +27,10 @@ export function formatDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+export function isPaymentEntry(entry) {
+  return String(entry?.type || "").toUpperCase().startsWith("PAYMENT");
+}
+
 function isSameDay(a, b) {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -48,7 +52,7 @@ function getAllPaymentEntries(customers) {
 
   customers.forEach((customer) => {
     (customer.ledger || []).forEach((entry) => {
-      if (!entry.type || !entry.type.startsWith("Payment")) return;
+      if (!isPaymentEntry(entry)) return;
 
       const parsedDate = parseLedgerDate(entry.date);
       if (!parsedDate) return;

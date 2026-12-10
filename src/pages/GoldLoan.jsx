@@ -3,10 +3,10 @@ import GoldForm from "../components/GoldForm";
 import { PawnContext } from "../context/PawnContextObject";
 
 function GoldLoan() {
-  const { customers, setCustomers } = useContext(PawnContext);
+  const { createLoan } = useContext(PawnContext);
 
   const addCustomer = (customer) => {
-    setCustomers([...customers, customer]);
+    return createLoan(customer);
   };
 
   return (

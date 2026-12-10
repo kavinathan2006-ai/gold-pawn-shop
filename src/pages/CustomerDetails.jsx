@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowLeft, Receipt as ReceiptIcon } from "lucide-react";
@@ -12,6 +12,7 @@ import Table from "../components/ui/Table";
 import Button from "../components/ui/Button";
 import InfoRow from "../components/ui/InfoRow";
 import StatusBadge from "../components/ui/StatusBadge";
+import { getInterestDueStatus } from "../utils/interestDueStatus";
 
 function Section({ title, children }) {
   return (
@@ -28,11 +29,22 @@ function CustomerDetails() {
   const navigate = useNavigate();
   const { id } = useParams();
 
-  const { customers, shopProfile } = useContext(PawnContext);
+  const { customers, shopProfile, accrueInterest } = useContext(PawnContext);
   const [showLoanReceipt, setShowLoanReceipt] = useState(false);
   const [showPaymentReceipt, setShowPaymentReceipt] = useState(null);
 
   const customer = customers.find((c) => c.id === id);
+
+  // Interest is stored as a monthly ledger entry. Refresh it when this page is
+  // opened so the Pending Interest field always reflects every due month,
+  // including when the customer details page has been left open from an older
+  // session.
+  useEffect(() => {
+    accrueInterest().catch(() => {
+      // Keep the last confirmed balance visible if the refresh cannot reach
+      // the server. The next successful load/payment will refresh it.
+    });
+  }, [accrueInterest]);
 
   if (!customer) {
     return (
@@ -60,18 +72,16 @@ function CustomerDetails() {
   const loanAmount = Number(customer.loanAmount) || 0;
   const interestRate = Number(customer.interestRate) || 0;
 
-  const currentBalance =
-    Number(customer.principalBalance) || loanAmount;
+  const currentBalance = Number(customer.principalBalance ?? loanAmount);
+  const pendingInterest = Number(customer.pendingInterest || 0);
 
   const currentMonthInterest = calculateMonthlyInterest(
     currentBalance,
     interestRate
   );
 
-  const totalInterest = currentMonthInterest * months;
-
-  const totalPayable =
-    currentBalance + Number(customer.pendingInterest || 0);
+  const totalPayable = currentBalance + pendingInterest;
+  const dueStatus = getInterestDueStatus(customer.nextInterestDueDate);
 
   return (
     <motion.div
@@ -145,11 +155,13 @@ function CustomerDetails() {
         />
         <InfoRow
           label="Pending Interest"
-          value={`₹${customer.pendingInterest}`}
+          value={`₹${pendingInterest.toFixed(2)}`}
         />
         <InfoRow label="Total Paid" value={`₹${customer.totalPaid}`} />
         <InfoRow label="Interest" value={`${interestRate}% / Month`} />
         <InfoRow label="Loan Date" value={customer.loanDate} />
+        <InfoRow label="Next Monthly Interest Due" value={customer.nextInterestDueDate || "Not set"} />
+        <p className={`mt-3 text-sm font-semibold ${dueStatus.tone}`}>{dueStatus.label}</p>
       </Section>
 
       <Section title="Description / Notes">
@@ -168,6 +180,7 @@ function CustomerDetails() {
             <Table.TH>Interest Paid</Table.TH>
             <Table.TH>Principal Paid</Table.TH>
             <Table.TH>Balance</Table.TH>
+            <Table.TH>Pending Interest Balance</Table.TH>
             <Table.TH>Receipt</Table.TH>
           </Table.Head>
 
@@ -182,8 +195,9 @@ function CustomerDetails() {
                   <Table.TD className="whitespace-nowrap">₹{item.interestPaid || 0}</Table.TD>
                   <Table.TD className="whitespace-nowrap">₹{item.principalPaid || 0}</Table.TD>
                   <Table.TD className="whitespace-nowrap">₹{item.balance ?? item.principal ?? 0}</Table.TD>
+                  <Table.TD className="whitespace-nowrap">₹{Number(item.pendingInterestAfter || 0).toFixed(2)}</Table.TD>
                   <Table.TD>
-                    {item.type?.startsWith("Payment") && (
+                    {String(item.type || "").toUpperCase().startsWith("PAYMENT") && (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -212,7 +226,7 @@ function CustomerDetails() {
               ))
             ) : (
               <Table.TR>
-                <Table.TD colSpan={8} className="text-center text-slate-400">
+                <Table.TD colSpan={9} className="text-center text-slate-400">
                   No Transactions
                 </Table.TD>
               </Table.TR>
@@ -229,12 +243,8 @@ function CustomerDetails() {
           value={`₹${currentMonthInterest.toFixed(2)}`}
         />
         <InfoRow
-          label="Total Interest Till Now"
-          value={`₹${totalInterest.toFixed(2)}`}
-        />
-        <InfoRow
-          label="Pending Interest"
-          value={`₹${customer.pendingInterest}`}
+          label="Accrued Pending Interest"
+          value={`₹${pendingInterest.toFixed(2)}`}
         />
 
         <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between">

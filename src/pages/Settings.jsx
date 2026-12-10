@@ -1,13 +1,10 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Store,
   Percent,
   Bell,
-  Download,
   Info,
-  AlertTriangle,
-  Lock,
   ShieldCheck,
   Database,
   Save,
@@ -19,7 +16,6 @@ import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
 import Toggle from "../components/ui/Toggle";
-import Modal from "../components/ui/Modal";
 
 function SettingsSection({ icon: Icon, title, description, children, danger = false, className = "" }) {
   return (
@@ -48,50 +44,41 @@ function SettingsSection({ icon: Icon, title, description, children, danger = fa
 }
 
 function Settings() {
-  const { customers, shopProfile, setShopProfile } = useContext(PawnContext);
+  const { customers, shopProfile, saveShopProfile } = useContext(PawnContext);
 
-  // Local draft state so typing doesn't commit to context (and localStorage)
-  // on every keystroke — same "edit locally, commit on Save" pattern used
-  // in GoldForm.
+  // Local draft state keeps edits out of the database until Save is selected.
   const [draft, setDraft] = useState(shopProfile);
-  const [pinDraft, setPinDraft] = useState("");
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [pinAttempt, setPinAttempt] = useState("");
-  const [pinError, setPinError] = useState("");
+  useEffect(() => setDraft(shopProfile), [shopProfile]);
 
   const handleChange = (field) => (e) => {
     setDraft({ ...draft, [field]: e.target.value });
   };
 
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     if (!draft.shopName.trim()) {
       toastError("Shop Name is required.");
       return;
     }
 
-    setShopProfile(draft);
-    toastSuccess("Shop profile saved.");
+    try {
+      await saveShopProfile(draft);
+      toastSuccess("Shop profile saved.");
+    } catch (error) {
+      toastError(error.message || "Could not save shop profile.");
+    }
   };
 
   // Notifications/Appearance toggles commit immediately (no separate Save
   // button) since they're single boolean choices, not a multi-field form.
-  const handleToggle = (field) => (value) => {
+  const handleToggle = (field) => async (value) => {
     const updated = { ...draft, [field]: value };
     setDraft(updated);
-    setShopProfile(updated);
-  };
-
-  const handleSavePin = () => {
-    if (!/^\d{4,6}$/.test(pinDraft.trim())) {
-      toastError("PIN must contain 4 to 6 digits.");
-      return;
+    try {
+      await saveShopProfile(updated);
+    } catch (error) {
+      setDraft(shopProfile);
+      toastError(error.message || "Could not save setting.");
     }
-
-    const updated = { ...draft, adminPin: pinDraft.trim() };
-    setDraft(updated);
-    setShopProfile(updated);
-    setPinDraft("");
-    toastSuccess("Admin PIN set.");
   };
 
   const handleExportBackup = () => {
@@ -104,50 +91,7 @@ function Settings() {
     toastSuccess("Backup downloaded.");
   };
 
-  // Step 1 of clearing data: require the correct Admin PIN before even
-  // showing the destructive-action confirmations below.
-  const handleClearAllDataClick = () => {
-    if (!shopProfile.adminPin) {
-      toastError("Set an Admin PIN above first — it's required before data can be cleared.");
-      return;
-    }
-
-    setPinAttempt("");
-    setPinError("");
-    setShowPinModal(true);
-  };
-
-  const handleConfirmPin = () => {
-    if (pinAttempt !== shopProfile.adminPin) {
-      setPinError("Incorrect PIN.");
-      return;
-    }
-
-    setShowPinModal(false);
-    runClearAllData();
-  };
-
-  // Step 2: the actual destructive action, only reachable after the PIN
-  // above was entered correctly.
-  const runClearAllData = () => {
-    const confirmed = window.confirm(
-      `This will permanently delete all ${customers.length} customer, loan, and payment records from this device.\n\nThis CANNOT be undone. Consider exporting a backup first.\n\nAre you absolutely sure you want to continue?`
-    );
-
-    if (!confirmed) return;
-
-    // Second confirmation for a genuinely irreversible action.
-    const doubleConfirmed = window.confirm(
-      "Last check — this really cannot be undone. Delete everything?"
-    );
-
-    if (!doubleConfirmed) return;
-
-    localStorage.removeItem("pawnshop_customers");
-    window.location.reload();
-  };
-
-  const activeLoans = customers.filter((c) => c.status !== "Closed").length;
+  const activeLoans = customers.filter((c) => c.status === "Active").length;
   const closedLoans = customers.filter((c) => c.status === "Closed").length;
   const storageKB = (
     (JSON.stringify(customers).length + JSON.stringify(shopProfile).length) /
@@ -312,101 +256,7 @@ function Settings() {
         </div>
       </SettingsSection>
 
-      <SettingsSection
-        icon={ShieldCheck}
-        title="Security & Data Controls"
-        description="Irreversible actions — proceed with caution."
-        className="lg:col-span-2"
-      >
-        <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-          <p className="flex items-center gap-2 text-sm font-semibold text-navy mb-1">
-            <Lock size={16} className="text-gold-dark" />
-            Admin PIN
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${shopProfile.adminPin ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
-              {shopProfile.adminPin ? "Protected" : "Not set"}
-            </span>
-          </p>
-          <p className="text-xs text-slate-500 mb-3">
-            Required before "Clear All Data" can run. This is a local
-            safeguard against accidental clicks, stored in this browser —
-            it is <strong>not</strong> real security. Once you add a real
-            backend, access control belongs there.
-          </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <Input
-              label="4 to 6 digit PIN"
-              type="password"
-              inputMode="numeric"
-              maxLength={6}
-              autoComplete="new-password"
-              value={pinDraft}
-              onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ""))}
-              className="w-full sm:max-w-xs"
-            />
-            <Button variant="secondary" onClick={handleSavePin}>
-              <Lock size={16} />
-              {shopProfile.adminPin ? "Update PIN" : "Set PIN"}
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-4 rounded-xl border border-danger/20 bg-danger/5 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <div>
-            <p className="flex items-center gap-2 text-sm font-semibold text-navy">
-              <AlertTriangle size={17} className="text-danger" />
-              Delete all local data
-            </p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Permanently deletes every customer, loan, and payment record. Export a backup first.
-            </p>
-          </div>
-          <Button variant="danger" onClick={handleClearAllDataClick} className="shrink-0">
-            <AlertTriangle size={16} />
-            Clear All Data
-          </Button>
-        </div>
-      </SettingsSection>
-
       </div>
-
-      <Modal
-        open={showPinModal}
-        onClose={() => setShowPinModal(false)}
-        title="Confirm Admin PIN"
-        maxWidth="max-w-sm"
-      >
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 shrink-0 rounded-btn bg-danger/10 text-danger flex items-center justify-center">
-            <Lock size={18} />
-          </div>
-          <p className="text-sm text-slate-500">
-            Enter your Admin PIN to proceed with clearing all data.
-          </p>
-        </div>
-
-        <Input
-          label="Admin PIN"
-          type="password"
-          inputMode="numeric"
-          maxLength={6}
-          autoComplete="current-password"
-          value={pinAttempt}
-          onChange={(e) => {
-            setPinAttempt(e.target.value.replace(/\D/g, ""));
-            setPinError("");
-          }}
-          error={pinError}
-        />
-
-        <div className="flex gap-3 mt-5">
-          <Button variant="danger" className="flex-1" onClick={handleConfirmPin}>
-            Confirm
-          </Button>
-          <Button variant="outline" className="flex-1" onClick={() => setShowPinModal(false)}>
-            Cancel
-          </Button>
-        </div>
-      </Modal>
     </motion.div>
   );
 }

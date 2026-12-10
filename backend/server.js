@@ -1,0 +1,333 @@
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import { randomUUID } from "node:crypto";
+import { getSupabaseAdmin, getSupabaseAuth } from "./config/supabase.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
+import { monthlyInterest, sendInterestReminder } from "./services/whatsapp.js";
+
+dotenv.config();
+const app = express();
+const port = Number(process.env.PORT) || 5000;
+const allowedOrigins = ["http://localhost:5173", "http://127.0.0.1:5173", process.env.CLIENT_URL].filter(Boolean);
+
+app.use(cors({ origin: allowedOrigins }));
+app.use(express.json({ limit: "1mb" }));
+
+const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ""));
+const validPassword = (password) => typeof password === "string" && password.length >= 8;
+const mapUser = (user) => ({ id: user.id, shopId: user.shop_id, name: user.full_name, email: user.email, role: user.role });
+const mapProfile = (shop) => ({
+  shopName: shop.name || "", ownerName: shop.owner_name || "", phone: shop.phone || "",
+  alternatePhone: shop.alternate_phone || "", email: shop.email || "", address: shop.address || "",
+  gstNumber: shop.gst_license_number || "", defaultInterestRate: shop.default_interest_rate ?? "",
+  loanMaturityMonths: shop.default_maturity_months ?? "", whatsappReminders: Boolean(shop.whatsapp_reminders_enabled),
+});
+const dateKey = (value) => new Date(value).toISOString().slice(0, 10);
+const nextMonth = (date) => {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCMonth(value.getUTCMonth() + 1);
+  return dateKey(value);
+};
+const loanNumber = () => `LN-${Date.now()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+const transactionNumber = () => `TXN-${Date.now()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+
+function mapLoan(row) {
+  const customer = Array.isArray(row.customers) ? row.customers[0] : row.customers;
+  const loanType = Array.isArray(row.loan_types) ? row.loan_types[0] : row.loan_types;
+  const item = Array.isArray(row.pledged_items) ? row.pledged_items[0] : row.pledged_items;
+  return {
+    id: row.id, customerName: customer?.full_name || "", customerImage: customer?.customer_photo_url || "",
+    mobile: customer?.mobile || "", whatsapp: customer?.whatsapp_number || "", loanType: loanType?.name || "",
+    purity: item?.purity || "", itemType: item?.item_type || "", weight: Number(item?.weight_grams || 0),
+    goldRate: Number(item?.rate_per_gram || 0), loanAmount: Number(row.principal_amount || 0),
+    interestRate: Number(row.interest_rate_monthly || 0), loanDate: row.loan_date,
+    principalBalance: Number(row.principal_balance || 0), pendingInterest: Number(row.pending_interest || 0),
+    totalPaid: Number(row.total_paid || 0), lastInterestDate: row.last_interest_accrual_date,
+    nextInterestDueDate: row.next_interest_due_date, status: row.status?.[0] + row.status?.slice(1).toLowerCase(),
+    description: row.notes || "", ledger: [],
+  };
+}
+
+async function loadLoans(shopId) {
+  const { data, error } = await getSupabaseAdmin().from("loans")
+    .select("*, customers(full_name,mobile,whatsapp_number,customer_photo_url), loan_types(name), pledged_items(purity,item_type,weight_grams,rate_per_gram)")
+    .eq("shop_id", shopId).order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []).map(mapLoan);
+}
+
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({ success: true, message: "Gold Pawn Shop API is running" });
+});
+
+// Read-only connection check. It proves the backend credentials can access
+// the Supabase database without exposing any project credentials.
+app.get("/api/health/supabase", async (_req, res) => {
+  try {
+    const { error } = await getSupabaseAdmin().from("loan_types").select("id").limit(1);
+    if (error) throw error;
+    res.status(200).json({ success: true, message: "Supabase database connection is working" });
+  } catch (error) {
+    console.error(error);
+    res.status(503).json({ success: false, message: "Supabase database connection failed. Check backend/.env keys." });
+  }
+});
+
+// Used by the React app to decide whether to show initial owner setup or sign-in.
+app.get("/api/setup/status", async (_req, res, next) => {
+  try {
+    const { data, error } = await getSupabaseAdmin().from("shops").select("id").limit(1);
+    if (error) throw error;
+    res.json({ success: true, hasShop: Boolean(data?.length) });
+  } catch (error) { next(error); }
+});
+
+// This creates a new independent pawn-shop workspace and its OWNER account.
+// Supabase Dashboard controls whether email confirmation is required.
+app.post("/api/auth/signup", async (req, res, next) => {
+  try {
+    const fullName = String(req.body.fullName || "").trim();
+    const shopName = String(req.body.shopName || "").trim();
+    const phone = String(req.body.phone || "").trim();
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = req.body.password;
+    if (!fullName || !shopName || !validEmail(email) || !validPassword(password)) {
+      return res.status(400).json({ success: false, message: "Provide a name, shop name, valid email, and password of at least 8 characters." });
+    }
+
+    const { data: signUp, error: signUpError } = await getSupabaseAuth().auth.signUp({
+      email, password, options: { data: { full_name: fullName }, emailRedirectTo: process.env.CLIENT_URL },
+    });
+    if (signUpError || !signUp.user) return res.status(400).json({ success: false, message: signUpError?.message || "Could not create account." });
+
+    const admin = getSupabaseAdmin();
+    const { data: existing } = await admin.from("users").select("id").eq("id", signUp.user.id).maybeSingle();
+    if (existing) return res.status(409).json({ success: false, message: "This account already has a pawn-shop workspace." });
+
+    const { data: shop, error: shopError } = await admin.from("shops").insert({ name: shopName, owner_name: fullName, phone: phone || null, email }).select("id").single();
+    if (shopError) throw shopError;
+    const { data: user, error: userError } = await admin
+      .from("users")
+      .insert({ id: signUp.user.id, shop_id: shop.id, full_name: fullName, email, role: "OWNER" })
+      .select("id, shop_id, full_name, email, role")
+      .single();
+    if (userError) throw userError;
+
+    res.status(201).json({
+      success: true,
+      message: signUp.session ? "Account created." : "Account created. Check your email to confirm it before signing in.",
+      user: mapUser(user), session: signUp.session,
+    });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/auth/signin", async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = req.body.password;
+    if (!validEmail(email) || typeof password !== "string") return res.status(400).json({ success: false, message: "Enter your email and password." });
+
+    const { data, error } = await getSupabaseAuth().auth.signInWithPassword({ email, password });
+    if (error || !data.session) return res.status(401).json({ success: false, message: error?.message || "Email or password is incorrect." });
+
+    const admin = getSupabaseAdmin();
+    const { data: user, error: profileError } = await admin.from("users").select("id, shop_id, full_name, email, role, is_active").eq("id", data.user.id).single();
+    if (profileError || !user?.is_active) return res.status(403).json({ success: false, message: "Your account is not ready or is inactive." });
+
+    await admin.from("users").update({ last_login_at: new Date().toISOString() }).eq("id", user.id);
+    res.json({ success: true, user: mapUser(user), session: data.session });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/auth/forgot-password", async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    if (!validEmail(email)) return res.status(400).json({ success: false, message: "Enter a valid email." });
+    const { error } = await getSupabaseAuth().auth.resetPasswordForEmail(email, { redirectTo: `${process.env.CLIENT_URL}/reset-password` });
+    if (error) throw error;
+    res.json({ success: true, message: "If the account exists, a password-reset email has been sent." });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/auth/me", requireAuth, (req, res) => {
+  getSupabaseAdmin().from("shops").select("*").eq("id", req.user.shopId).single()
+    .then(({ data, error }) => {
+      if (error) throw error;
+      res.json({ success: true, user: mapUser({ id: req.user.id, shop_id: req.user.shopId, full_name: req.user.name, email: req.user.email, role: req.user.role }), profile: mapProfile(data) });
+    })
+    .catch((error) => res.status(500).json({ success: false, message: error.message || "Could not load shop profile." }));
+});
+
+app.get("/api/loans", requireAuth, async (req, res, next) => {
+  try { res.json({ success: true, loans: await loadLoans(req.user.shopId) }); }
+  catch (error) { next(error); }
+});
+
+// Creates the customer, loan, collateral item, and opening ledger transaction.
+// The backend service role is used only after the signed-in user's shop is verified.
+app.post("/api/loans", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), async (req, res, next) => {
+  let customerId = null;
+  let createdCustomer = false;
+  let loanId = null;
+  try {
+    const p = req.body;
+    const customerName = String(p.customerName || "").trim();
+    const mobile = String(p.mobile || "").trim();
+    const typeCode = String(p.loanType || "").trim().toUpperCase();
+    const amount = Number(p.loanAmount);
+    const rate = Number(p.interestRate);
+    const weight = Number(p.weight);
+    const itemRate = Number(p.goldRate);
+    if (!customerName || !mobile || !["GOLD", "SILVER"].includes(typeCode) || !p.purity || !p.itemType || !p.loanDate || !(amount > 0) || rate < 0 || !(weight > 0) || itemRate < 0) {
+      return res.status(400).json({ success: false, message: "Complete valid customer, loan, and pledged-item details are required." });
+    }
+
+    const admin = getSupabaseAdmin();
+    const { data: type, error: typeError } = await admin.from("loan_types").select("id").eq("code", typeCode).single();
+    if (typeError || !type) return res.status(400).json({ success: false, message: "Unsupported loan type." });
+
+    const { data: existingCustomer, error: findError } = await admin.from("customers").select("id")
+      .eq("shop_id", req.user.shopId).eq("mobile", mobile).eq("full_name", customerName).is("deleted_at", null).maybeSingle();
+    if (findError) throw findError;
+    customerId = existingCustomer?.id;
+    if (!customerId) {
+      const { data: customer, error: customerError } = await admin.from("customers").insert({
+        shop_id: req.user.shopId, full_name: customerName, mobile,
+        whatsapp_number: String(p.whatsapp || "").trim() || null, customer_photo_url: p.customerImage || null,
+      }).select("id").single();
+      if (customerError) throw customerError;
+      customerId = customer.id;
+      createdCustomer = true;
+    }
+
+    const { data: loan, error: loanError } = await admin.from("loans").insert({
+      shop_id: req.user.shopId, customer_id: customerId, loan_type_id: type.id, loan_number: loanNumber(),
+      loan_date: p.loanDate, principal_amount: amount, interest_rate_monthly: rate,
+      principal_balance: amount, pending_interest: 0, total_paid: 0, last_interest_accrual_date: p.loanDate,
+      next_interest_due_date: nextMonth(p.loanDate), notes: String(p.description || "").trim() || null,
+    }).select("id").single();
+    if (loanError) throw loanError;
+    loanId = loan.id;
+
+    const { error: itemError } = await admin.from("pledged_items").insert({
+      loan_id: loanId, metal_type: typeCode, purity: p.purity, item_type: p.itemType,
+      weight_grams: weight, rate_per_gram: itemRate, description: String(p.description || "").trim() || null,
+    });
+    if (itemError) throw itemError;
+    const { error: transactionError } = await admin.from("loan_transactions").insert({
+      loan_id: loanId, transaction_number: transactionNumber(), transaction_date: p.loanDate,
+      transaction_type: "LOAN_DISBURSEMENT", principal_disbursed: amount,
+      principal_balance_after: amount, pending_interest_after: 0, created_by_user_id: req.user.id,
+    });
+    if (transactionError) throw transactionError;
+
+    res.status(201).json({ success: true, loans: await loadLoans(req.user.shopId) });
+  } catch (error) {
+    // Best-effort cleanup prevents a partially-created loan after an unexpected error.
+    const admin = getSupabaseAdmin();
+    if (loanId) await admin.from("loans").delete().eq("id", loanId);
+    if (createdCustomer && customerId) await admin.from("customers").delete().eq("id", customerId);
+    next(error);
+  }
+});
+
+app.get("/api/reminder-settings", requireAuth, requireRole("OWNER", "MANAGER"), async (req, res, next) => {
+  try {
+    const { data, error } = await getSupabaseAdmin().from("shops")
+      .select("whatsapp_reminders_enabled, reminder_automation_enabled, reminder_days_before, timezone")
+      .eq("id", req.user.shopId).single();
+    if (error) throw error;
+    res.json({ success: true, settings: data });
+  } catch (error) { next(error); }
+});
+
+app.put("/api/reminder-settings", requireAuth, requireRole("OWNER", "MANAGER"), async (req, res, next) => {
+  try {
+    const days = Number(req.body.reminderDaysBefore);
+    if (!Number.isInteger(days) || days < 0 || days > 30) {
+      return res.status(400).json({ success: false, message: "Reminder days must be a whole number between 0 and 30." });
+    }
+    const updates = {
+      whatsapp_reminders_enabled: Boolean(req.body.whatsappRemindersEnabled),
+      reminder_automation_enabled: Boolean(req.body.reminderAutomationEnabled),
+      reminder_days_before: days,
+      timezone: "Asia/Kolkata",
+    };
+    const { data, error } = await getSupabaseAdmin().from("shops").update(updates).eq("id", req.user.shopId).select().single();
+    if (error) throw error;
+    res.json({ success: true, settings: data });
+  } catch (error) { next(error); }
+});
+
+// Sends one approved template immediately and records it in the audit history.
+app.post("/api/loans/:loanId/reminders/manual", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), async (req, res, next) => {
+  try {
+    const admin = getSupabaseAdmin();
+    const { data: loan, error: loanError } = await admin.from("loans")
+      .select("id, shop_id, loan_number, principal_balance, interest_rate_monthly, next_interest_due_date, customers!inner(id, full_name, mobile, whatsapp_number, whatsapp_opt_in), shops!inner(name, phone)")
+      .eq("id", req.params.loanId).eq("shop_id", req.user.shopId).single();
+    if (loanError || !loan) return res.status(404).json({ success: false, message: "Loan not found." });
+    const customer = Array.isArray(loan.customers) ? loan.customers[0] : loan.customers;
+    const shop = Array.isArray(loan.shops) ? loan.shops[0] : loan.shops;
+    if (!customer.whatsapp_opt_in) return res.status(409).json({ success: false, message: "WhatsApp consent is required before sending a reminder." });
+    if (!loan.next_interest_due_date) return res.status(409).json({ success: false, message: "Set the loan's next monthly-interest due date first." });
+
+    const amount = monthlyInterest(loan);
+    const { data: reminder, error: reminderError } = await admin.from("whatsapp_reminders").insert({
+      shop_id: req.user.shopId, customer_id: customer.id, loan_id: loan.id, reminder_type: "MANUAL", due_date: loan.next_interest_due_date,
+      monthly_interest_amount: amount, status: "PROCESSING", deduplication_key: `MANUAL:${randomUUID()}`,
+    }).select("id").single();
+    if (reminderError) throw reminderError;
+
+    try {
+      const providerMessageId = await sendInterestReminder({
+        phone: customer.whatsapp_number || customer.mobile, customerName: customer.full_name, shopName: shop.name,
+        shopPhone: shop.phone, loanNumber: loan.loan_number, dueDate: loan.next_interest_due_date, amount,
+      });
+      await admin.from("whatsapp_reminders").update({ status: "SENT", provider_message_id: providerMessageId, sent_at: new Date().toISOString() }).eq("id", reminder.id);
+      res.json({ success: true, message: "WhatsApp reminder sent.", reminderId: reminder.id });
+    } catch (sendError) {
+      await admin.from("whatsapp_reminders").update({ status: "FAILED", error_message: sendError.message || "WhatsApp send failed." }).eq("id", reminder.id);
+      throw sendError;
+    }
+  } catch (error) { next(error); }
+});
+
+// Owners use this to add staff to their existing shop. The recipient sets a
+// password from Supabase's email, then signs in with /api/auth/signin.
+app.post("/api/team/invite", requireAuth, requireRole("OWNER"), async (req, res, next) => {
+  try {
+    const fullName = String(req.body.fullName || "").trim();
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const role = String(req.body.role || "STAFF").toUpperCase();
+    if (!fullName || !validEmail(email) || !["MANAGER", "STAFF", "VIEWER"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Provide a name, valid email, and a MANAGER, STAFF, or VIEWER role." });
+    }
+
+    const admin = getSupabaseAdmin();
+    const { data: invitation, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
+      data: { full_name: fullName }, redirectTo: `${process.env.CLIENT_URL}/set-password`,
+    });
+    if (inviteError || !invitation.user) return res.status(400).json({ success: false, message: inviteError?.message || "Could not send invitation." });
+
+    const { error: profileError } = await admin.from("users").insert({
+      id: invitation.user.id, shop_id: req.user.shopId, full_name: fullName, email, role,
+    });
+    if (profileError) throw profileError;
+
+    res.status(201).json({ success: true, message: "Invitation sent. The user must follow the email link and set a password." });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/admin/example", requireAuth, requireRole("OWNER", "MANAGER"), (_req, res) => {
+  res.json({ success: true, message: "This route is restricted to owners and managers." });
+});
+
+app.use((req, res) => res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.path}` }));
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "Server error." });
+});
+
+app.listen(port, () => console.log(`Gold Pawn Shop API listening on port ${port}`));

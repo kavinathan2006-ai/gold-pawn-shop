@@ -74,8 +74,11 @@ function DashboardCards({
   pendingAmount,
   releasedGold,
   activeLoans,
-  monthlyIncome,
+  monthlyCollection,
   todayCollection,
+  overdueLoans,
+  overdueExposure,
+  collateralValue,
 }) {
   const stats = [
     { icon: "users", iconColor: "navy", label: "Total Customers", value: totalCustomers },
@@ -86,8 +89,11 @@ function DashboardCards({
     { icon: "percent", iconColor: "emerald", label: "Total Interest Collected", value: totalInterestCollected, prefix: "₹" },
     { icon: "alert", iconColor: "amber", label: "Pending Amount", value: pendingAmount, prefix: "₹" },
     { icon: "gem", iconColor: "royal", label: "Released Gold", value: releasedGold },
-    { icon: "trendingUp", iconColor: "emerald", label: "Monthly Income", value: monthlyIncome, prefix: "₹" },
+    { icon: "trendingUp", iconColor: "emerald", label: "Monthly Collection", value: monthlyCollection, prefix: "₹" },
     { icon: "calendarCheck", iconColor: "gold", label: "Today's Collection", value: todayCollection, prefix: "₹" },
+    { icon: "alert", iconColor: "danger", label: "Overdue Loans", value: overdueLoans },
+    { icon: "alert", iconColor: "amber", label: "Overdue Exposure", value: overdueExposure, prefix: "₹" },
+    { icon: "gem", iconColor: "gold", label: "Collateral Value", value: collateralValue, prefix: "₹" },
   ];
 
   return (
