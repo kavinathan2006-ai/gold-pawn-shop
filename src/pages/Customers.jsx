@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { PawnContext } from "../context/PawnContextObject";
 
 import CustomerTable from "../components/CustomerTable";
@@ -10,7 +10,7 @@ import ReceiptModal from "../components/ReceiptModal";
 import PaymentReceiptContent from "../components/PaymentReceiptContent";
 
 function Customers() {
-  const { customers, shopProfile, makePayment: savePayment, updateLoan: saveLoan, accrueInterest } = useContext(PawnContext);
+  const { customers, shopProfile, refreshLoans, makePayment: savePayment, updateLoan: saveLoan, accrueInterest } = useContext(PawnContext);
 
   const [search, setSearch] = useState("");
   const [metalTypeFilter, setMetalTypeFilter] = useState("All");
@@ -20,15 +20,24 @@ function Customers() {
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [showPaymentReceipt, setShowPaymentReceipt] = useState(null);
 
+  // Re-fetch whenever this route is opened. This prevents a first-render race
+  // where the page displayed an empty list until another loan was created.
+  useEffect(() => {
+    refreshLoans().catch(() => {
+      // The app-level connection screen handles initial connection failures.
+      // Keep the last known list visible if a later refresh is temporarily unavailable.
+    });
+  }, [refreshLoans]);
+
   // -----------------------------
   // Search + Filters
   // -----------------------------
   const filteredCustomers = customers.filter((customer) => {
     const matchesSearch =
-      customer.customerName
+      (customer.customerName || "")
         .toLowerCase()
         .includes(search.toLowerCase()) ||
-      customer.mobile.includes(search);
+      (customer.mobile || "").includes(search);
 
     const matchesMetalType =
       metalTypeFilter === "All" || customer.loanType === metalTypeFilter;

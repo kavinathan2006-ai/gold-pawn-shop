@@ -29,9 +29,10 @@ function CustomerDetails() {
   const navigate = useNavigate();
   const { id } = useParams();
 
-  const { customers, shopProfile, accrueInterest } = useContext(PawnContext);
+  const { customers, shopProfile, refreshLoans, accrueInterest } = useContext(PawnContext);
   const [showLoanReceipt, setShowLoanReceipt] = useState(false);
   const [showPaymentReceipt, setShowPaymentReceipt] = useState(null);
+  const [loadingCustomer, setLoadingCustomer] = useState(false);
 
   const customer = customers.find((c) => c.id === id);
 
@@ -40,11 +41,26 @@ function CustomerDetails() {
   // including when the customer details page has been left open from an older
   // session.
   useEffect(() => {
-    accrueInterest().catch(() => {
-      // Keep the last confirmed balance visible if the refresh cannot reach
-      // the server. The next successful load/payment will refresh it.
-    });
-  }, [accrueInterest]);
+    let active = true;
+    setLoadingCustomer(true);
+    (async () => {
+      try {
+        const latest = await refreshLoans();
+        if (active && latest.some((entry) => entry.id === id)) {
+          await accrueInterest();
+        }
+      } catch {
+        // Keep the last confirmed balance visible if the server is temporarily unavailable.
+      } finally {
+        if (active) setLoadingCustomer(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [id, refreshLoans, accrueInterest]);
+
+  if (loadingCustomer && !customer) {
+    return <div className="p-8 text-slate-500">Loading customer details…</div>;
+  }
 
   if (!customer) {
     return (

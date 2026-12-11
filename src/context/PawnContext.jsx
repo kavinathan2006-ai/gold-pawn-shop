@@ -13,7 +13,7 @@ export function PawnProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [startupError, setStartupError] = useState("");
   const getToken = () => localStorage.getItem("pawn_access_token");
-  const refreshLoans = useCallback(async () => { const result = await api("/loans", { token: getToken() }); setCustomers(result.loans); }, []);
+  const refreshLoans = useCallback(async () => { const result = await api("/loans", { token: getToken() }); setCustomers(result.loans); return result.loans; }, []);
   // Always replace the local loans with the server result after an accrual.
   // This keeps the balance shown in customer details and the payment dialog in
   // sync with the audited interest entries that were just created.
