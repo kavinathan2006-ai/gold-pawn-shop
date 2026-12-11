@@ -32,6 +32,7 @@ function GoldForm({
   const [imageProcessing, setImageProcessing] = useState(false);
   const [mobile, setMobile] = useState(editData?.mobile || "");
   const [whatsapp, setWhatsapp] = useState(editData?.whatsapp || "");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(Boolean(editData?.whatsappOptIn));
   const [aadhaar, setAadhaar] = useState(editData?.aadhaar || "");
   const [purity, setPurity] = useState(editData?.purity || "");
   const [itemType, setItemType] = useState(editData?.itemType || "");
@@ -65,6 +66,7 @@ function GoldForm({
     setCustomerImage(editData?.customerImage || "");
     setMobile(editData?.mobile || "");
     setWhatsapp(editData?.whatsapp || "");
+    setWhatsappOptIn(Boolean(editData?.whatsappOptIn));
     setAadhaar(editData?.aadhaar || "");
     setPurity(editData?.purity || "");
     setItemType(editData?.itemType || "");
@@ -148,8 +150,13 @@ function GoldForm({
     };
 
     if (editData) {
-      updateCustomer(customer);
-      alert("Customer Updated Successfully!");
+      try {
+        await updateCustomer(customer);
+        alert("Customer updated successfully.");
+      } catch (err) {
+        alert(err.message || "Could not update the customer.");
+        return;
+      }
     } else {
       try {
         await addCustomer(customer);
@@ -165,6 +172,7 @@ function GoldForm({
     setCustomerImage("");
     setMobile("");
     setWhatsapp("");
+    setWhatsappOptIn(false);
     setAadhaar("");
     setPurity("");
     setItemType("");
@@ -250,6 +258,16 @@ function GoldForm({
           value={whatsapp}
           onChange={(e) => setWhatsapp(e.target.value)}
         />
+
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            checked={whatsappOptIn}
+            onChange={(e) => setWhatsappOptIn(e.target.checked)}
+            className="h-4 w-4 accent-gold"
+          />
+          Customer consented to manual WhatsApp reminders
+        </label>
 
         <Input
           label="Aadhaar Number"

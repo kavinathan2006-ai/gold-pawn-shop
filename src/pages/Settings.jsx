@@ -109,11 +109,11 @@ function Settings() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gold-dark">Workspace settings</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-navy">Settings</h1>
-          <p className="mt-1 text-sm text-slate-500">Manage your shop details, defaults, data, and local access controls.</p>
+          <p className="mt-1 text-sm text-slate-500">Manage your shop details, defaults, cloud data, and access controls.</p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-full bg-success/10 px-3 py-1.5 text-xs font-semibold text-success">
           <ShieldCheck size={15} />
-          Data stored on this device
+          Cloud data connected
         </div>
       </div>
 
@@ -210,25 +210,24 @@ function Settings() {
       <SettingsSection
         icon={Bell}
         title="Notifications"
-        description="Your preference for WhatsApp reminders."
+        description="Manual WhatsApp reminders are available from the customer list."
       >
         <Toggle
           checked={draft.whatsappReminders}
           onChange={handleToggle("whatsappReminders")}
           label="WhatsApp Reminders"
-          description="Saves your preference now. The automatic reminder system itself hasn't been built yet — this doesn't send anything yet."
+          description="This setting saves your preference. Reminders are manual and require customer consent."
         />
       </SettingsSection>
 
       <SettingsSection
         icon={Database}
         title="Data Backup"
-        description={`${customers.length} customer${customers.length === 1 ? "" : "s"} currently saved on this device.`}
+          description={`${customers.length} customer${customers.length === 1 ? "" : "s"} currently loaded from Supabase.`}
       >
         <p className="text-sm text-slate-500 mb-4">
-          Download an Excel file containing every customer, loan, and payment
-          record. All data currently lives only in this browser — keep this
-          backup somewhere safe.
+          Download an Excel file containing the current customers, loans, payments,
+          interest history, and shop profile from your Supabase workspace.
         </p>
         <Button variant="success" onClick={handleExportBackup}>
           Export Backup (Excel)

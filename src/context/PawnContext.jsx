@@ -18,7 +18,7 @@ export function PawnProvider({ children }) {
   // This keeps the balance shown in customer details and the payment dialog in
   // sync with the audited interest entries that were just created.
   const accrueInterest = useCallback(async () => { const result = await api("/loans/accrue-interest", { token: getToken(), method: "POST" }); setCustomers(result.loans); return result.loans; }, []);
-  const loadWorkspace = useCallback(async () => { setAuthReady(false); setStartupError(""); try { const result = await api("/setup/status"); setHasShop(result.hasShop); if (result.hasShop && getToken()) { try { const auth = await api("/auth/me", { token: getToken() }); setCurrentUser(auth.user); setShopProfile({ ...DEFAULT_PROFILE, ...auth.profile }); setIsAuthenticated(true); } catch { localStorage.removeItem("pawn_access_token"); setIsAuthenticated(false); setCurrentUser(null); } } } catch (error) { setStartupError(error.message || "The backend could not be reached."); } finally { setAuthReady(true); } }, []);
+  const loadWorkspace = useCallback(async () => { setAuthReady(false); setStartupError(""); try { const result = await api("/setup/status"); setHasShop(result.hasShop); if (result.hasShop && getToken()) { try { const auth = await api("/auth/me", { token: getToken() }); setCurrentUser(auth.user); setShopProfile({ ...DEFAULT_PROFILE, ...auth.profile }); await refreshLoans(); setIsAuthenticated(true); } catch { localStorage.removeItem("pawn_access_token"); setCustomers([]); setIsAuthenticated(false); setCurrentUser(null); } } } catch (error) { setStartupError(error.message || "The backend could not be reached."); } finally { setAuthReady(true); } }, [refreshLoans]);
   useEffect(() => { loadWorkspace(); }, [loadWorkspace]);
   const completeAuthentication = async (result) => {
     const token = result.session?.access_token;
@@ -28,6 +28,7 @@ export function PawnProvider({ children }) {
     const auth = await api("/auth/me", { token });
     setCurrentUser(auth.user);
     setShopProfile({ ...DEFAULT_PROFILE, ...auth.profile });
+    await refreshLoans();
     setIsAuthenticated(true);
     return result;
   };
@@ -39,8 +40,7 @@ export function PawnProvider({ children }) {
   const saveShopProfile = async (profile) => { const result = await api("/shop-profile", { token: getToken(), method: "PUT", body: profile }); setShopProfile({ ...DEFAULT_PROFILE, ...result.profile }); };
   const createLoan = async (loan) => { const result = await api("/loans", { token: getToken(), method: "POST", body: { ...loan, maturityMonths: shopProfile.loanMaturityMonths } }); setCustomers(result.loans); };
   const makePayment = async (id, amount, paymentType) => { const result = await api(`/loans/${id}/payments`, { token: getToken(), method: "POST", body: { amount, paymentType } }); setCustomers(result.loans); return result.payment; };
-  const voidLoan = async (id, reason) => { const result = await api(`/loans/${id}/void`, { token: getToken(), method: "POST", body: { reason } }); setCustomers(result.loans); };
-  const adjustLoan = async (id, adjustment) => { const result = await api(`/loans/${id}/adjustments`, { token: getToken(), method: "POST", body: adjustment }); setCustomers(result.loans); };
+  const updateLoan = async (id, loan) => { const result = await api(`/loans/${id}`, { token: getToken(), method: "PUT", body: loan }); setCustomers(result.loans); };
   const sendManualReminder = (loanId) => api(`/loans/${loanId}/reminders/manual`, { token: getToken(), method: "POST" });
-  return <PawnContext.Provider value={{ customers, setCustomers, shopProfile, authReady, hasShop, isAuthenticated, currentUser, startupError, loadWorkspace, setup, login, requestPasswordReset, resetPassword, logout, saveShopProfile, refreshLoans, createLoan, makePayment, voidLoan, adjustLoan, accrueInterest, sendManualReminder }}>{children}</PawnContext.Provider>;
+  return <PawnContext.Provider value={{ customers, setCustomers, shopProfile, authReady, hasShop, isAuthenticated, currentUser, startupError, loadWorkspace, setup, login, requestPasswordReset, resetPassword, logout, saveShopProfile, refreshLoans, createLoan, makePayment, updateLoan, accrueInterest, sendManualReminder }}>{children}</PawnContext.Provider>;
 }

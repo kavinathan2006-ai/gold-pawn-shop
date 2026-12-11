@@ -38,23 +38,69 @@ function mapLoan(row) {
   const item = Array.isArray(row.pledged_items) ? row.pledged_items[0] : row.pledged_items;
   return {
     id: row.id, customerName: customer?.full_name || "", customerImage: customer?.customer_photo_url || "",
-    mobile: customer?.mobile || "", whatsapp: customer?.whatsapp_number || "", loanType: loanType?.name || "",
+    mobile: customer?.mobile || "", whatsapp: customer?.whatsapp_number || "", whatsappOptIn: Boolean(customer?.whatsapp_opt_in), loanType: loanType?.name || "",
     purity: item?.purity || "", itemType: item?.item_type || "", weight: Number(item?.weight_grams || 0),
     goldRate: Number(item?.rate_per_gram || 0), loanAmount: Number(row.principal_amount || 0),
     interestRate: Number(row.interest_rate_monthly || 0), loanDate: row.loan_date,
     principalBalance: Number(row.principal_balance || 0), pendingInterest: Number(row.pending_interest || 0),
     totalPaid: Number(row.total_paid || 0), lastInterestDate: row.last_interest_accrual_date,
     nextInterestDueDate: row.next_interest_due_date, status: row.status?.[0] + row.status?.slice(1).toLowerCase(),
-    description: row.notes || "", ledger: [],
+    description: row.notes || "", ledger: (row.loan_transactions || [])
+      .slice().sort((a, b) => String(a.transaction_date).localeCompare(String(b.transaction_date)))
+      .map((entry) => ({
+        date: entry.transaction_date,
+        type: entry.transaction_type === "LOAN_DISBURSEMENT" ? "Loan"
+          : entry.transaction_type === "INTEREST_ACCRUAL" ? "Interest"
+          : entry.transaction_type === "PAYMENT" ? `Payment (${entry.payment_scope || "Both"})`
+          : entry.transaction_type,
+        payment: Number(entry.payment_amount || 0),
+        interestAdded: Number(entry.interest_added || 0),
+        interestPaid: Number(entry.interest_paid || 0),
+        principalPaid: Number(entry.principal_paid || 0),
+        balance: Number(entry.principal_balance_after || 0),
+        pendingInterestAfter: Number(entry.pending_interest_after || 0),
+      })),
   };
 }
 
 async function loadLoans(shopId) {
   const { data, error } = await getSupabaseAdmin().from("loans")
-    .select("*, customers(full_name,mobile,whatsapp_number,customer_photo_url), loan_types(name), pledged_items(purity,item_type,weight_grams,rate_per_gram)")
+    .select("*, customers(full_name,mobile,whatsapp_number,whatsapp_opt_in,customer_photo_url), loan_types(name), pledged_items(purity,item_type,weight_grams,rate_per_gram), loan_transactions(transaction_date,transaction_type,payment_scope,payment_amount,interest_added,interest_paid,principal_paid,principal_balance_after,pending_interest_after,created_at)")
     .eq("shop_id", shopId).order("created_at", { ascending: false });
   if (error) throw error;
   return (data || []).map(mapLoan);
+}
+
+const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const interestAmount = (loan) => roundMoney(Number(loan.principal_balance || 0) * Number(loan.interest_rate_monthly || 0) / 100);
+
+async function accrueLoanInterest(admin, loan, userId, today = dateKey(new Date())) {
+  let dueDate = loan.next_interest_due_date;
+  let pending = Number(loan.pending_interest || 0);
+  let lastDate = loan.last_interest_accrual_date;
+  let changed = false;
+  while (loan.status === "ACTIVE" && dueDate && dueDate <= today) {
+    const added = interestAmount(loan);
+    pending = roundMoney(pending + added);
+    const { error: transactionError } = await admin.from("loan_transactions").insert({
+      loan_id: loan.id, transaction_number: transactionNumber(), transaction_date: dueDate,
+      transaction_type: "INTEREST_ACCRUAL", interest_added: added,
+      principal_balance_after: Number(loan.principal_balance || 0), pending_interest_after: pending,
+      created_by_user_id: userId,
+    });
+    if (transactionError) throw transactionError;
+    lastDate = dueDate;
+    dueDate = nextMonth(dueDate);
+    changed = true;
+  }
+  if (changed) {
+    const { error } = await admin.from("loans").update({
+      pending_interest: pending, last_interest_accrual_date: lastDate,
+      next_interest_due_date: dueDate, updated_at: new Date().toISOString(),
+    }).eq("id", loan.id).eq("shop_id", loan.shop_id);
+    if (error) throw error;
+  }
+  return changed;
 }
 
 app.get("/api/health", (_req, res) => {
@@ -150,6 +196,19 @@ app.post("/api/auth/forgot-password", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.post("/api/auth/reset-password", async (req, res, next) => {
+  try {
+    const accessToken = String(req.body.accessToken || req.body.token || "");
+    const password = req.body.password;
+    if (!accessToken || !validPassword(password)) return res.status(400).json({ success: false, message: "A valid reset link and password of at least 8 characters are required." });
+    const { data, error } = await getSupabaseAuth().auth.getUser(accessToken);
+    if (error || !data?.user) return res.status(401).json({ success: false, message: "This reset link is invalid or expired." });
+    const { error: updateError } = await getSupabaseAdmin().auth.admin.updateUserById(data.user.id, { password });
+    if (updateError) throw updateError;
+    res.json({ success: true, message: "Password updated. You can sign in now." });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/auth/me", requireAuth, (req, res) => {
   getSupabaseAdmin().from("shops").select("*").eq("id", req.user.shopId).single()
     .then(({ data, error }) => {
@@ -162,6 +221,101 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 app.get("/api/loans", requireAuth, async (req, res, next) => {
   try { res.json({ success: true, loans: await loadLoans(req.user.shopId) }); }
   catch (error) { next(error); }
+});
+
+app.post("/api/loans/accrue-interest", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), async (req, res, next) => {
+  try {
+    const admin = getSupabaseAdmin();
+    const { data: loans, error } = await admin.from("loans").select("*")
+      .eq("shop_id", req.user.shopId).eq("status", "ACTIVE");
+    if (error) throw error;
+    for (const loan of loans || []) await accrueLoanInterest(admin, loan, req.user.id);
+    res.json({ success: true, loans: await loadLoans(req.user.shopId) });
+  } catch (error) { next(error); }
+});
+
+app.put("/api/shop-profile", requireAuth, requireRole("OWNER", "MANAGER"), async (req, res, next) => {
+  try {
+    const p = req.body || {};
+    const updates = {
+      name: String(p.shopName || "").trim(), owner_name: String(p.ownerName || "").trim() || null,
+      phone: String(p.phone || "").trim() || null, alternate_phone: String(p.alternatePhone || "").trim() || null,
+      email: String(p.email || "").trim() || null, address: String(p.address || "").trim() || null,
+      gst_license_number: String(p.gstNumber || "").trim() || null,
+      default_interest_rate: p.defaultInterestRate === "" ? null : Number(p.defaultInterestRate),
+      default_maturity_months: p.loanMaturityMonths === "" ? null : Number(p.loanMaturityMonths),
+      whatsapp_reminders_enabled: Boolean(p.whatsappReminders), updated_at: new Date().toISOString(),
+    };
+    if (!updates.name) return res.status(400).json({ success: false, message: "Shop Name is required." });
+    const { data, error } = await getSupabaseAdmin().from("shops").update(updates)
+      .eq("id", req.user.shopId).select("*").single();
+    if (error) throw error;
+    res.json({ success: true, profile: mapProfile(data) });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/loans/:loanId/payments", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), async (req, res, next) => {
+  try {
+    const amount = roundMoney(req.body.amount);
+    const paymentType = String(req.body.paymentType || "Both");
+    if (!(amount > 0) || !["Interest", "Principal", "Both"].includes(paymentType)) {
+      return res.status(400).json({ success: false, message: "Enter a valid payment amount and payment type." });
+    }
+    const admin = getSupabaseAdmin();
+    const { data: loan, error: loanError } = await admin.from("loans").select("*")
+      .eq("id", req.params.loanId).eq("shop_id", req.user.shopId).single();
+    if (loanError || !loan) return res.status(404).json({ success: false, message: "Loan not found." });
+    if (loan.status !== "ACTIVE") return res.status(409).json({ success: false, message: "This loan is not active." });
+    await accrueLoanInterest(admin, loan, req.user.id);
+    const { data: current, error: currentError } = await admin.from("loans").select("*").eq("id", loan.id).single();
+    if (currentError) throw currentError;
+    const pending = roundMoney(current.pending_interest);
+    const principal = roundMoney(current.principal_balance);
+    const maximum = paymentType === "Interest" ? pending : paymentType === "Principal" ? principal : roundMoney(pending + principal);
+    if (amount > maximum) return res.status(400).json({ success: false, message: `Payment cannot exceed ₹${maximum.toFixed(2)}.` });
+    const interestPaid = paymentType === "Principal" ? 0 : Math.min(amount, pending);
+    const principalPaid = paymentType === "Interest" ? 0 : roundMoney(amount - interestPaid);
+    if (principalPaid > principal) return res.status(400).json({ success: false, message: "Principal payment exceeds the balance." });
+    const nextPending = roundMoney(pending - interestPaid);
+    const nextPrincipal = roundMoney(principal - principalPaid);
+    const nextTotalPaid = roundMoney(Number(current.total_paid || 0) + amount);
+    const nextStatus = nextPrincipal === 0 && nextPending === 0 ? "CLOSED" : "ACTIVE";
+    const { error: transactionError } = await admin.from("loan_transactions").insert({
+      loan_id: current.id, transaction_number: transactionNumber(), transaction_date: dateKey(new Date()),
+      transaction_type: "PAYMENT", payment_scope: paymentType.toUpperCase(), payment_amount: amount,
+      interest_paid: interestPaid, principal_paid: principalPaid, principal_balance_after: nextPrincipal,
+      pending_interest_after: nextPending, created_by_user_id: req.user.id,
+    });
+    if (transactionError) throw transactionError;
+    const { error: updateError } = await admin.from("loans").update({
+      principal_balance: nextPrincipal, pending_interest: nextPending, total_paid: nextTotalPaid,
+      status: nextStatus, closed_at: nextStatus === "CLOSED" ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", current.id).eq("shop_id", req.user.shopId);
+    if (updateError) throw updateError;
+    res.json({
+      success: true,
+      payment: { date: dateKey(new Date()), payment: amount, interestPaid, principalPaid, principalBalanceAfter: nextPrincipal, pendingInterestAfter: nextPending },
+      loans: await loadLoans(req.user.shopId),
+    });
+  } catch (error) { next(error); }
+});
+
+app.put("/api/loans/:loanId", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), async (req, res, next) => {
+  try {
+    const p = req.body || {};
+    const admin = getSupabaseAdmin();
+    const { data: loan, error: loanError } = await admin.from("loans").select("id, customer_id").eq("id", req.params.loanId).eq("shop_id", req.user.shopId).single();
+    if (loanError || !loan) return res.status(404).json({ success: false, message: "Loan not found." });
+    const { error: customerError } = await admin.from("customers").update({
+      full_name: String(p.customerName || "").trim(), mobile: String(p.mobile || "").trim(),
+        whatsapp_number: String(p.whatsapp || "").trim() || null, whatsapp_opt_in: Boolean(p.whatsappOptIn), whatsapp_opt_in_at: p.whatsappOptIn ? new Date().toISOString() : null, customer_photo_url: p.customerImage || null, updated_at: new Date().toISOString(),
+    }).eq("id", loan.customer_id);
+    if (customerError) throw customerError;
+    const { error: loanUpdateError } = await admin.from("loans").update({ notes: String(p.description || "").trim() || null, updated_at: new Date().toISOString() }).eq("id", loan.id);
+    if (loanUpdateError) throw loanUpdateError;
+    res.json({ success: true, loans: await loadLoans(req.user.shopId) });
+  } catch (error) { next(error); }
 });
 
 // Creates the customer, loan, collateral item, and opening ledger transaction.
@@ -194,7 +348,7 @@ app.post("/api/loans", requireAuth, requireRole("OWNER", "MANAGER", "STAFF"), as
     if (!customerId) {
       const { data: customer, error: customerError } = await admin.from("customers").insert({
         shop_id: req.user.shopId, full_name: customerName, mobile,
-        whatsapp_number: String(p.whatsapp || "").trim() || null, customer_photo_url: p.customerImage || null,
+      whatsapp_number: String(p.whatsapp || "").trim() || null, whatsapp_opt_in: Boolean(p.whatsappOptIn), whatsapp_opt_in_at: p.whatsappOptIn ? new Date().toISOString() : null, customer_photo_url: p.customerImage || null,
       }).select("id").single();
       if (customerError) throw customerError;
       customerId = customer.id;

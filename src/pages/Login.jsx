@@ -4,7 +4,7 @@ import { PawnContext } from "../context/PawnContextObject";
 export default function Login({ mode }) {
   const { setup, login, requestPasswordReset, resetPassword, authReady } = useContext(PawnContext);
   const isSetup = mode === "setup";
-  const resetToken = new URLSearchParams(window.location.search).get("reset");
+  const resetToken = new URLSearchParams(window.location.search).get("reset") || new URLSearchParams(window.location.hash.replace(/^#/, "")).get("access_token");
   const [view, setView] = useState(resetToken ? "reset" : "login");
   const [form, setForm] = useState({ shopName: "", ownerName: "", phone: "", email: "", password: "" });
   const [error, setError] = useState("");

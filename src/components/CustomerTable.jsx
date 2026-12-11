@@ -7,11 +7,10 @@ import Card from "./ui/Card";
 import Table from "./ui/Table";
 import Button from "./ui/Button";
 import StatusBadge from "./ui/StatusBadge";
+import { toastError, toastSuccess } from "../utils/toast";
 
 function CustomerTable({
   customers = [],
-  voidLoan,
-  adjustLoan,
   editCustomer,
   paymentCustomer,
 }) {
@@ -22,9 +21,9 @@ function CustomerTable({
   const sendWhatsAppReminder = async (customer) => {
     try {
       const result = await sendManualReminder(customer.id);
-      window.alert(result.message || "WhatsApp reminder sent.");
+      toastSuccess(result.message || "WhatsApp reminder sent.");
     } catch (error) {
-      window.alert(error.message || "Could not send the WhatsApp reminder.");
+      toastError(error.message || "Could not send the WhatsApp reminder.");
     }
   };
 
@@ -50,8 +49,6 @@ function CustomerTable({
             <Table.TH>Status</Table.TH>
             <Table.TH>Payment</Table.TH>
             <Table.TH>Receipt</Table.TH>
-            <Table.TH>Void</Table.TH>
-            <Table.TH>Adjust</Table.TH>
             <Table.TH>WhatsApp</Table.TH>
             <Table.TH>Edit</Table.TH>
           </Table.Head>
@@ -103,20 +100,14 @@ function CustomerTable({
                 </Table.TD>
 
                 <Table.TD>
-                  {customer.status === "Active" ? <Button size="sm" variant="danger" onClick={() => voidLoan(customer)}>Void</Button> : "-"}
-                </Table.TD>
-
-                <Table.TD>
-                  {customer.status === "Active" ? <Button size="sm" variant="outline" onClick={() => adjustLoan(customer)}>Adjust</Button> : "-"}
-                </Table.TD>
-
-                <Table.TD>
                   <Button
                     size="sm"
                     variant="success"
+                    disabled={!customer.whatsappOptIn}
+                    title={customer.whatsappOptIn ? "Send manual reminder" : "Customer consent is required"}
                     onClick={() => sendWhatsAppReminder(customer)}
                   >
-                    Send Reminder
+                    {customer.whatsappOptIn ? "Send Reminder" : "Consent Required"}
                   </Button>
                 </Table.TD>
 

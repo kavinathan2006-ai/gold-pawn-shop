@@ -10,7 +10,7 @@ import ReceiptModal from "../components/ReceiptModal";
 import PaymentReceiptContent from "../components/PaymentReceiptContent";
 
 function Customers() {
-  const { customers, shopProfile, makePayment: savePayment, voidLoan: saveVoidLoan, adjustLoan: saveAdjustment, accrueInterest } = useContext(PawnContext);
+  const { customers, shopProfile, makePayment: savePayment, updateLoan: saveLoan, accrueInterest } = useContext(PawnContext);
 
   const [search, setSearch] = useState("");
   const [metalTypeFilter, setMetalTypeFilter] = useState("All");
@@ -46,46 +46,16 @@ function Customers() {
   });
 
   // -----------------------------
-// Delete
-// -----------------------------
-  const voidLoan = async (customer) => {
-    const reason = window.prompt(`Void loan for ${customer.customerName}? This preserves the loan and adds an audit entry. Enter reason:`);
-    if (reason === null) return;
-    try {
-      await saveVoidLoan(customer.id, reason);
-      alert("Loan voided and audit entry recorded.");
-    } catch (error) {
-      alert(error.message || "Could not void the loan.");
-    }
-  };
-
-  const adjustLoan = async (customer) => {
-    const reason = window.prompt(`Adjustment for ${customer.customerName}. Explain the correction:`);
-    if (reason === null) return;
-    const principalInput = window.prompt("Principal adjustment (use - to reduce, + to increase):", "0");
-    if (principalInput === null) return;
-    const interestInput = window.prompt("Interest adjustment (use - to reduce, + to increase):", "0");
-    if (interestInput === null) return;
-    try {
-      await saveAdjustment(customer.id, { reason, principalDelta: Number(principalInput), interestDelta: Number(interestInput) });
-      alert("Adjustment recorded in the audit ledger.");
-    } catch (error) {
-      alert(error.message || "Could not record the adjustment.");
-    }
-  };
-
-  // -----------------------------
   // Edit
   // -----------------------------
   const editCustomer = (id) => {
   setEditCustomerId(id);
 };
 
-  const updateCustomer = (updatedCustomer) => {
-  void updatedCustomer;
-  setEditCustomerId(null);
-  alert("Direct loan editing is disabled in the secure ledger. Record corrections through an audited adjustment workflow.");
-};
+  const updateCustomer = async (updatedCustomer) => {
+    await saveLoan(updatedCustomer.id, updatedCustomer);
+    setEditCustomerId(null);
+  };
 
   // -----------------------------
   // Payment Popup
@@ -158,8 +128,6 @@ function Customers() {
 
       <CustomerTable
         customers={filteredCustomers}
-        voidLoan={voidLoan}
-        adjustLoan={adjustLoan}
         editCustomer={editCustomer}
         paymentCustomer={paymentCustomer}
       />
