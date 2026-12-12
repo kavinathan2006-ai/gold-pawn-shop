@@ -305,15 +305,48 @@ app.put("/api/loans/:loanId", requireAuth, requireRole("OWNER", "MANAGER", "STAF
   try {
     const p = req.body || {};
     const admin = getSupabaseAdmin();
-    const { data: loan, error: loanError } = await admin.from("loans").select("id, customer_id").eq("id", req.params.loanId).eq("shop_id", req.user.shopId).single();
+    const customerName = String(p.customerName || "").trim();
+    const mobile = String(p.mobile || "").trim();
+    const amount = Number(p.loanAmount);
+    const rate = Number(p.interestRate);
+    const weight = Number(p.weight);
+    const itemRate = Number(p.goldRate);
+    const typeCode = String(p.loanType || "").trim().toUpperCase();
+    if (!customerName || !mobile || !["GOLD", "SILVER"].includes(typeCode) || !p.purity || !p.itemType || !p.loanDate || !(amount > 0) || rate < 0 || !(weight > 0) || itemRate < 0) {
+      return res.status(400).json({ success: false, message: "Complete valid customer, loan, and pledged-item details are required." });
+    }
+    const { data: loan, error: loanError } = await admin.from("loans")
+      .select("id, customer_id, principal_amount, pending_interest, total_paid, loan_date")
+      .eq("id", req.params.loanId).eq("shop_id", req.user.shopId).single();
     if (loanError || !loan) return res.status(404).json({ success: false, message: "Loan not found." });
+    const hasPayments = Number(loan.total_paid || 0) > 0;
+    if (hasPayments && amount !== Number(loan.principal_amount)) {
+      return res.status(409).json({ success: false, message: "Loan amount cannot be changed after a payment has been recorded." });
+    }
     const { error: customerError } = await admin.from("customers").update({
-      full_name: String(p.customerName || "").trim(), mobile: String(p.mobile || "").trim(),
+      full_name: customerName, mobile,
         whatsapp_number: String(p.whatsapp || "").trim() || null, whatsapp_opt_in: Boolean(p.whatsappOptIn), whatsapp_opt_in_at: p.whatsappOptIn ? new Date().toISOString() : null, customer_photo_url: p.customerImage || null, updated_at: new Date().toISOString(),
     }).eq("id", loan.customer_id);
     if (customerError) throw customerError;
-    const { error: loanUpdateError } = await admin.from("loans").update({ notes: String(p.description || "").trim() || null, updated_at: new Date().toISOString() }).eq("id", loan.id);
+    const loanUpdates = {
+      loan_date: p.loanDate, interest_rate_monthly: rate,
+      notes: String(p.description || "").trim() || null,
+      next_interest_due_date: Number(loan.pending_interest || 0) === 0 && loan.loan_date !== p.loanDate ? nextMonth(p.loanDate) : undefined,
+      updated_at: new Date().toISOString(),
+    };
+    if (!hasPayments) {
+      loanUpdates.principal_amount = amount;
+      loanUpdates.principal_balance = amount;
+    }
+    Object.keys(loanUpdates).forEach((key) => loanUpdates[key] === undefined && delete loanUpdates[key]);
+    const { error: loanUpdateError } = await admin.from("loans").update(loanUpdates).eq("id", loan.id);
     if (loanUpdateError) throw loanUpdateError;
+    const { error: itemError } = await admin.from("pledged_items").update({
+      metal_type: typeCode, purity: String(p.purity).trim(), item_type: String(p.itemType).trim(),
+      weight_grams: weight, rate_per_gram: itemRate,
+      description: String(p.description || "").trim() || null, updated_at: new Date().toISOString(),
+    }).eq("loan_id", loan.id);
+    if (itemError) throw itemError;
     res.json({ success: true, loans: await loadLoans(req.user.shopId) });
   } catch (error) { next(error); }
 });

@@ -7,7 +7,7 @@ import Card from "./ui/Card";
 import Table from "./ui/Table";
 import Button from "./ui/Button";
 import StatusBadge from "./ui/StatusBadge";
-import { toastError, toastSuccess } from "../utils/toast";
+import { createWhatsAppReminder, getWhatsAppNumber } from "../utils/whatsappReminder";
 
 function CustomerTable({
   customers = [],
@@ -15,16 +15,19 @@ function CustomerTable({
   paymentCustomer,
 }) {
   const navigate = useNavigate();
-  const { shopProfile, sendManualReminder } = useContext(PawnContext);
+  const { shopProfile } = useContext(PawnContext);
   const [showLoanReceipt, setShowLoanReceipt] = useState(null);
 
-  const sendWhatsAppReminder = async (customer) => {
-    try {
-      const result = await sendManualReminder(customer.id);
-      toastSuccess(result.message || "WhatsApp reminder sent.");
-    } catch (error) {
-      toastError(error.message || "Could not send the WhatsApp reminder.");
+  const openWhatsAppChat = (customer) => {
+    const phone = getWhatsAppNumber(customer);
+    if (!phone) {
+      window.alert("Add a valid WhatsApp or mobile number for this customer first.");
+      return;
     }
+    const message = createWhatsAppReminder(customer, shopProfile);
+    // This starts a normal staff-initiated WhatsApp chat. It does not depend
+    // on Meta API credentials; staff can review the pre-filled message before sending.
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -103,11 +106,11 @@ function CustomerTable({
                   <Button
                     size="sm"
                     variant="success"
-                    disabled={!customer.whatsappOptIn}
-                    title={customer.whatsappOptIn ? "Send manual reminder" : "Customer consent is required"}
-                    onClick={() => sendWhatsAppReminder(customer)}
+                    disabled={!getWhatsAppNumber(customer)}
+                    title="Open this customer's WhatsApp chat with a pre-filled payment reminder"
+                    onClick={() => openWhatsAppChat(customer)}
                   >
-                    {customer.whatsappOptIn ? "Send Reminder" : "Consent Required"}
+                    WhatsApp
                   </Button>
                 </Table.TD>
 

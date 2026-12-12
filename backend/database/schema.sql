@@ -100,7 +100,7 @@ alter table public.shops enable row level security;
 alter table public.customers enable row level security;
 alter table public.loan_types enable row level security;
 alter table public.loans enable row level security;
-alter table public.pledged_items enable row level securinpm run devty;
+alter table public.pledged_items enable row level security;
 alter table public.loan_transactions enable row level security;
 alter table public.users enable row level security;
 alter table public.backup_jobs enable row level security;
