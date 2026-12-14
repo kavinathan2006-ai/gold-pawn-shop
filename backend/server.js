@@ -37,7 +37,7 @@ function mapLoan(row) {
   const loanType = Array.isArray(row.loan_types) ? row.loan_types[0] : row.loan_types;
   const item = Array.isArray(row.pledged_items) ? row.pledged_items[0] : row.pledged_items;
   return {
-    id: row.id, customerName: customer?.full_name || "", customerImage: customer?.customer_photo_url || "",
+    id: row.id, loanNumber: row.loan_number || `LOAN-${String(row.id).slice(0, 8).toUpperCase()}`, customerName: customer?.full_name || "", customerImage: customer?.customer_photo_url || "",
     mobile: customer?.mobile || "", whatsapp: customer?.whatsapp_number || "", whatsappOptIn: Boolean(customer?.whatsapp_opt_in), loanType: loanType?.name || "",
     purity: item?.purity || "", itemType: item?.item_type || "", weight: Number(item?.weight_grams || 0),
     goldRate: Number(item?.rate_per_gram || 0), loanAmount: Number(row.principal_amount || 0),

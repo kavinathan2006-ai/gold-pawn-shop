@@ -25,16 +25,6 @@ const formatShopContact = (shopProfile) =>
     .filter(Boolean)
     .join(" | ");
 
-const getNextMonthlyDueDate = (customer) => {
-  const baseDate = new Date(`${customer.lastInterestDate || customer.loanDate}T00:00:00`);
-
-  if (Number.isNaN(baseDate.getTime())) return "Not recorded";
-
-  const dueDate = new Date(baseDate);
-  dueDate.setMonth(dueDate.getMonth() + 1);
-  return formatDate(dueDate.toISOString().slice(0, 10));
-};
-
 export function createWhatsAppReminder(customer, shopProfile) {
   const principalBalance = Number(customer.principalBalance ?? customer.loanAmount) || 0;
   const monthlyInterest = calculateMonthlyInterest(
@@ -42,10 +32,10 @@ export function createWhatsAppReminder(customer, shopProfile) {
     customer.interestRate
   );
   const pendingInterest = Number(customer.pendingInterest) || 0;
-  const loanNumber = `LOAN-${customer.id.slice(0, 8).toUpperCase()}`;
+  const loanNumber = customer.loanNumber || `LOAN-${customer.id.slice(0, 8).toUpperCase()}`;
   const shopName = shopProfile.shopName || "Your Pawn Shop";
   const shopContact = formatShopContact(shopProfile);
-  const nextDueDate = getNextMonthlyDueDate(customer);
+  const nextDueDate = formatDate(customer.nextInterestDueDate);
 
   return [
     `Dear ${customer.customerName},`,
@@ -58,9 +48,10 @@ export function createWhatsAppReminder(customer, shopProfile) {
     `Loan date: ${formatDate(customer.loanDate)}`,
     `Loan amount: ${formatCurrency(customer.loanAmount)}`,
     `Principal balance: ${formatCurrency(principalBalance)}`,
-    `Monthly interest due: ${formatCurrency(monthlyInterest)}`,
-    `Payment due date: ${nextDueDate}`,
-    `Pending interest: ${formatCurrency(pendingInterest)}`,
+    `Monthly interest amount due: ${formatCurrency(monthlyInterest)}`,
+    `Interest due date: ${nextDueDate}`,
+    `Current pending interest: ${formatCurrency(pendingInterest)}`,
+    `Total amount currently payable: ${formatCurrency(principalBalance + pendingInterest)}`,
     "",
     "Please visit the shop or contact us to make your payment. Thank you for your continued trust.",
     "",
