@@ -60,8 +60,13 @@ export function createWhatsAppReminder(customer, shopProfile) {
 }
 
 export function getWhatsAppNumber(customer) {
-  const number = String(customer.whatsapp || customer.mobile || "").replace(/\D/g, "");
+  let number = String(customer.whatsapp || customer.mobile || "").replace(/\D/g, "");
 
-  if (number.length === 10) return `91${number}`;
-  return number;
+  // Accept Indian numbers entered as 10 digits, 91 + 10 digits, or 0 + 10 digits.
+  if (number.length === 11 && number.startsWith("0")) number = number.slice(1);
+  if (number.length === 10) number = `91${number}`;
+
+  // WhatsApp requires an international number; do not open WhatsApp home for
+  // incomplete test values such as "242422".
+  return /^\d{11,15}$/.test(number) ? number : "";
 }

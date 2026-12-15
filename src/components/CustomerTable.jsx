@@ -27,7 +27,9 @@ function CustomerTable({
     const message = createWhatsAppReminder(customer, shopProfile);
     // This starts a normal staff-initiated WhatsApp chat. It does not depend
     // on Meta API credentials; staff can review the pre-filled message before sending.
-    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+      const whatsappUrl = `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(message)}`;
+      // Navigate directly so popup blockers cannot strip the phone/message.
+      window.location.assign(whatsappUrl);
   };
 
   return (
